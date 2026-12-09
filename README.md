@@ -6,8 +6,8 @@ A block-building survival sandbox on the Kestrel engine. You play a small elf (t
 exploring an endless world of meadows, Whisperwood forests, violet Shroom Glades, Amber Dunes, Frostpeaks,
 lakes and caves. Gather, craft, keep fed and warm, or switch to creative and just build.
 
-Everything is original: the block art and item icons are painted by code, the music and sounds are
-synthesised by code, and the elf and the animals (Mossboar, Puffhen, Woolhorn) are modelled in Blender.
+Everything is original: the block art and item icons are painted by code, the music and sounds come
+from the engine's own synthesiser and composer (see *Sound and music* below), and the elf and the animals (Mossboar, Puffhen, Woolhorn) are modelled in Blender.
 
 ## Run
 
@@ -103,6 +103,24 @@ They wander, call to each other, avoid ledges and water, and run when hit.
 Water flows: dig next to a lake and it pours into the hole, spreading up to six blocks over flat ground
 and falling down drops. Flowing water dries up when its source is blocked off.
 
+## Sound and music
+
+All audio is made live by the Kestrel sound engine; there are no audio files.
+
+- **Music** is composed while it plays, one bar ahead, in a mood picked from where you are: Meadow,
+  Whisperwood, Shroom Glade, Amber Dunes, Frostpeaks, Night, Caves, plus a fixed title theme.
+  Each piece has a song form (intro, A, B, sometimes a breakdown, A again, outro), a melody built from
+  a motif that is repeated, answered and varied, voice-led chords, bass, arpeggios, a counter-melody,
+  percussion with fills and little chimes. Moods change gracefully: the current piece wraps up in two
+  bars before the next mood starts. Getting hurt, fighting and low health make the music busier.
+  Between pieces there are quiet stretches of half a minute to a minute or so.
+- **Ambience**: wind (stronger up high and in the Frostpeaks), birdsong by day (most at dawn), crickets
+  at night, rustling leaves in forests, lapping water and bubbles near water, and drips in caves.
+- **Effects** (digging, steps, doors, animals, eating...) are built from layered synth patches at start-up.
+
+The engine costs about 3-5% of one CPU core for the music and almost no memory.
+`elfstead.exe --dumpaudio DIR` writes every effect, a piece of each mood and three ambiences as .wav files.
+
 ## Settings
 
 Music volume, sound volume, mouse sensitivity, view distance (5 to 16 chunks), field of view, FPS counter,
@@ -134,7 +152,16 @@ To rebuild the animals: `blender -b --factory-startup --python tools/make_animal
 
 ### Engine changes made for this game (in `kestrel\`)
 
-- `Audio`: a small software mixer on miniaudio (vendored): mono buffers, volume, pitch, pan, looping, fades, groups.
+- `Audio`: a small software mixer on miniaudio (vendored): mono buffers, volume, pitch, pan, looping, fades, groups,
+  and live `AudioStream`s (rendered outside the mixer lock) with gliding group volumes.
+- `Synth` (`kestrel/Synth.h`): the synthesiser. `Patch` describes an instrument: two band-limited oscillators
+  (sine, triangle, saw, square, noise) with unison and sub, FM, a plucked-string model, pitch envelope, glide
+  and vibrato, a resonant state-variable filter with its own envelope, drive, tremolo and ADSR. `SynthRack`
+  is a 12-track, 40-voice studio with sample-timed notes, voice stealing, reverb and ping-pong delay sends
+  and a bus compressor; it plays live or renders offline. `renderSound()` layers patches into an effect.
+- `Music` (`kestrel/Music.h`): `MusicPlayer`, the generative composer driven by `MusicStyle`s (key, mode,
+  tempo, progressions, instruments per part, energy, drums), steered with `setMood()` and `setIntensity()`;
+  and `Ambience`, layered nature sounds with `setLevel()`.
 - `Window::cursorPos()` and more key codes, for the menus.
 - `Vertex` has a colour and a glow value; `loadOBJ` reads `.mtl` diffuse colours into vertex colours.
 - `Texture` class; `Material::texture`, `alphaCutoff` (cut-out leaves and flowers, also in shadows) and `opacity` (see-through water, drawn sorted after opaque meshes).

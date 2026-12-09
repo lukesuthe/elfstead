@@ -1085,6 +1085,7 @@ private:
                 const Stack& h = held();
                 const float dmg = h.empty() ? 1.0f : static_cast<float>(itemInfo(h.id).damage);
                 const auto r = animals_->hurt(animal, dmg, player_.pos, *sound_, camPos_, cam_.right());
+                excitement_ = std::min(1.0f, excitement_ + 0.25f);
                 if (!h.empty() && itemInfo(h.id).tool != Tool::None) wearTool(held());
                 exhaustion_ += 0.1f;
                 if (r.killed) {
@@ -1492,6 +1493,7 @@ private:
         if (!survival() || screen_ == Screen::Dead || amount <= 0) return;
         health_ -= amount;
         hurtFlash_ = 0.45f;
+        excitement_ = std::min(1.0f, excitement_ + 0.5f);
         sound_->play(Sfx::Hurt, 0.8f);
         if (health_ <= 0) die(cause);
     }
@@ -1664,6 +1666,57 @@ private:
 
     bool isNight() const { return timeOfDay_ < 0.22f || timeOfDay_ > 0.78f; }
 
+    // Picks the music mood and the background ambience from where the elf is and what is going on.
+    void updateAudioScene(float dt) {
+        const Vec3 at = screen_ == Screen::Title ? camPos_ : player_.pos;
+        const int x = static_cast<int>(std::floor(at.x)), z = static_cast<int>(std::floor(at.z));
+        const Biome biome = world_->biomeAt(x, z);
+        const bool underground = at.y < static_cast<float>(world_->terrainHeight(x, z)) - 5.0f;
+        const float sunUp = std::sin((timeOfDay_ - 0.25f) * 2.0f * PI);
+        const float day = clampf(sunUp * 3.0f + 0.3f, 0.0f, 1.0f);
+        const float dawn = std::max(0.0f, 1.0f - std::fabs(sunUp - 0.25f) * 3.0f); // birds sing most in the early morning
+
+        Mood mood = Mood::Meadow;
+        if (screen_ == Screen::Title) mood = Mood::Title;
+        else if (underground) mood = Mood::Caves;
+        else if (isNight()) mood = Mood::Night;
+        else switch (biome) {
+            case Biome::Forest: mood = Mood::Whisperwood; break;
+            case Biome::Glade: mood = Mood::ShroomGlade; break;
+            case Biome::Dunes: mood = Mood::Dunes; break;
+            case Biome::Peaks: mood = Mood::Frostpeaks; break;
+            default: mood = Mood::Meadow; break;
+            }
+
+        // Intensity: getting hurt, fighting and low health make the music busier for a while.
+        excitement_ = std::max(0.0f, excitement_ - dt * 0.04f);
+        float intensity = excitement_;
+        if (survival() && health_ < MaxHealth * 0.3f) intensity = std::max(intensity, 0.6f);
+
+        AmbienceLevels a;
+        if (underground) {
+            a.drips = 0.8f;
+            a.wind = 0.05f;
+        } else {
+            float windBase = 0.2f;
+            float birds = 0.0f, leaves = 0.1f, insects = 0.0f;
+            switch (biome) {
+            case Biome::Meadow: birds = 0.6f; leaves = 0.15f; insects = 0.8f; break;
+            case Biome::Forest: birds = 0.9f; leaves = 0.55f; insects = 0.7f; windBase = 0.15f; break;
+            case Biome::Glade: birds = 0.45f; leaves = 0.35f; insects = 0.9f; break;
+            case Biome::Shore: birds = 0.35f; insects = 0.5f; windBase = 0.35f; break;
+            case Biome::Dunes: birds = 0.05f; leaves = 0.0f; insects = 0.3f; windBase = 0.5f; break;
+            case Biome::Peaks: birds = 0.1f; leaves = 0.0f; insects = 0.0f; windBase = 0.75f; break;
+            }
+            a.wind = clampf(windBase + std::max(0.0f, at.y - 85.0f) * 0.02f, 0.0f, 1.0f);
+            a.birds = birds * day * (0.6f + 0.6f * dawn);
+            a.insects = insects * (1.0f - day);
+            a.leaves = leaves;
+            a.water = nearWater_ || player_.inWater ? 0.6f : 0.0f;
+        }
+        sound_->update(dt, mood, intensity, a);
+    }
+
     void updateCamera(float dt) {
         if (screen_ == Screen::Title) { // a slow look around the world behind the menu
             cam_.yaw += dt * 0.04f;
@@ -1700,7 +1753,7 @@ private:
         updatePickups(dt);
         const bool paused = screen_ == Screen::Paused || screen_ == Screen::Settings;
         if (!paused) animals_->update(*world_, player_.pos, dt, *sound_, camPos_, cam_.right());
-        sound_->updateMusic(dt, isNight());
+        updateAudioScene(dt);
         messageTimer_ -= dt;
         nameTimer_ -= dt;
         helpTimer_ -= dt;
@@ -1712,6 +1765,7 @@ private:
         if (stationTimer_ <= 0) {
             stationTimer_ = 0.5f;
             nearHearth_ = world_->blockNear(player_.pos + Vec3(0, 1, 0), 5, B::Hearth);
+            nearWater_ = world_->blockNear(player_.pos + Vec3(0, 1, 0), 6, B::Water);
             nearLantern_ = !world_->lanternsNear(player_.pos + Vec3(0, 1, 0), 4.5f, 1).empty();
             if (screen_ == Screen::Inventory) refreshStations();
         }
@@ -1923,7 +1977,7 @@ private:
             std::snprintf(buf, sizeof buf, "SEED %u  EDITS %zu", world_->seed(), world_->editCount());
             ui.text(buf, s * 3, y, s, Vec3(0.85f));
             y += s * 7;
-            if (*sound_->nowPlaying()) ui.text(std::string("MUSIC: ") + sound_->nowPlaying(), s * 3, y, s, Vec3(0.85f));
+            if (!sound_->nowPlaying().empty()) ui.text("MUSIC: " + sound_->nowPlaying(), s * 3, y, s, Vec3(0.85f));
         }
 
         // Hotbar.
@@ -2279,7 +2333,8 @@ private:
     Action pending_ = Action::None;
     bool worldIsPreview_ = false, quit_ = false;
     bool stations_[2] = {false, false};
-    bool nearHearth_ = false, nearLantern_ = false;
+    bool nearHearth_ = false, nearLantern_ = false, nearWater_ = false;
+    float excitement_ = 0.0f;
     float health_ = MaxHealth, hunger_ = MaxHunger, warmth_ = 55, breath_ = MaxBreath, exhaustion_ = 0;
     float regenTimer_ = 0, harmTimer_ = 0, drownTimer_ = 0, hurtFlash_ = 0, stationTimer_ = 0, fluidTimer_ = 0;
     std::string deathCause_;
