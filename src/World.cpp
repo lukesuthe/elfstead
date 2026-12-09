@@ -1,6 +1,7 @@
 #include "World.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -351,14 +352,44 @@ void World::buildMesh(Chunk& c) {
                             }
                             emitQuad(sv, si, q, false);
                         }
+                } else if (bi.shape == Shape::Door) {
+                    Vec3 lo, hi;
+                    blockBox(b, lo, hi);
+                    Vec2 uv0, uv1;
+                    tileUV(bi.tileSide, uv0, uv1);
+                    const Vec3 base(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
+                    const Vec3 mid = (lo + hi) * 0.5f, half = (hi - lo) * 0.5f;
+                    for (int f = 0; f < 6; ++f) {
+                        const Vec3 n(static_cast<float>(N[f][0]), static_cast<float>(N[f][1]), static_cast<float>(N[f][2]));
+                        const Vec3 u(static_cast<float>(U[f][0]), static_cast<float>(U[f][1]), static_cast<float>(U[f][2]));
+                        const Vec3 w(static_cast<float>(Wd[f][0]), static_cast<float>(Wd[f][1]), static_cast<float>(Wd[f][2]));
+                        // Faces flush with the cell's side are hidden by an opaque neighbour.
+                        const float faceAt = dot(mid + n * half, n);
+                        const bool flush = dot(n, Vec3(1.0f)) > 0 ? faceAt > 0.999f : faceAt > -0.001f;
+                        if (flush && occludes(get(x + N[f][0], y + N[f][1], z + N[f][2])))
+                            continue;
+                        Vertex q[4];
+                        for (int k = 0; k < 4; ++k) {
+                            const Vec3 local = mid + (n + u * su[k] + w * sw[k]) * half;
+                            float fu = dot(local, u), fw = dot(local, w);
+                            if (U[f][0] + U[f][1] + U[f][2] < 0) fu += 1.0f;
+                            if (Wd[f][0] + Wd[f][1] + Wd[f][2] < 0) fw += 1.0f;
+                            q[k].position = base + local;
+                            q[k].normal = n;
+                            q[k].uv = {uv0.x + (uv1.x - uv0.x) * fu, uv0.y + (uv1.y - uv0.y) * (1.0f - fw)};
+                            q[k].color = Vec3(0.92f);
+                        }
+                        emitQuad(sv, si, q, false);
+                    }
                 } else if (bi.shape == Shape::Liquid) {
-                    const bool waterAbove = get(x, y + 1, z) == B::Water;
-                    const float top = waterAbove ? 1.0f : 0.88f;
+                    const int level = liquidLevel(b);
+                    const bool waterAbove = isLiquid(get(x, y + 1, z));
+                    const float top = waterAbove ? 1.0f : 0.88f * (1.0f - level / (MaxFlow + 1.0f));
                     Vec2 uv0, uv1;
                     tileUV(T::Water, uv0, uv1);
                     for (int f = 0; f < 6; ++f) {
                         const BlockId nb = get(x + N[f][0], y + N[f][1], z + N[f][2]);
-                        if (nb == B::Water) continue;
+                        if (isLiquid(nb)) continue;
                         const BlockInfo& ni = info(nb);
                         if (ni.shape == Shape::Cube && ni.opaque && f != 2) continue;
                         if (f == 2 && ni.shape == Shape::Cube && ni.opaque) continue;
@@ -519,12 +550,94 @@ bool World::set(int x, int y, int z, BlockId b) {
     const int lx = floorMod(x, CX), lz = floorMod(z, CZ);
     BlockId& cur = c->at(lx, y, lz);
     if (cur == b) return false;
-    if (cur == B::Lantern) lanterns_.erase(packPos(x, y, z));
+    if (isLightBlock(cur)) lanterns_.erase(packPos(x, y, z));
     cur = b;
-    if (b == B::Lantern) lanterns_.insert(packPos(x, y, z));
+    if (isLightBlock(b)) lanterns_.insert(packPos(x, y, z));
     edits_[key(cx, cz)][(y * CZ + lz) * CX + lx] = b;
     markDirtyAround(x, y, z);
+    wakeFluids(x, y, z);
     return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Flowing water
+// ---------------------------------------------------------------------------------------------
+
+void World::wakeFluids(int x, int y, int z) {
+    static const int D[7][3] = {{0, 0, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    for (const auto& d : D) {
+        const int px = x + d[0], py = y + d[1], pz = z + d[2];
+        if (py <= 0 || py >= CY || !isLiquid(get(px, py, pz))) continue;
+        if (fluidQueued_.insert(packPos(px, py, pz)).second) fluidQueue_.push_back({px, py, pz});
+    }
+}
+
+void World::updateFluid(int x, int y, int z) {
+    static const int H[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    const BlockId b = get(x, y, z);
+    int level = liquidLevel(b);
+    if (level < 0) return;
+    if (level > 0) {
+        // Flowing water needs water above it or a deeper neighbour; otherwise it shrinks away.
+        int want = MaxFlow + 1;
+        if (isLiquid(get(x, y + 1, z))) {
+            want = 1;
+        } else {
+            for (const auto& d : H) {
+                const int nl = liquidLevel(get(x + d[0], y, z + d[1]));
+                if (nl >= 0) want = std::min(want, nl + 1);
+            }
+        }
+        if (want > MaxFlow) {
+            set(x, y, z, B::Air);
+            return;
+        }
+        if (want != level) {
+            set(x, y, z, flowBlock(want));
+            level = want;
+        }
+    }
+    // Fall first; spread sideways only when resting on something.
+    const BlockId below = get(x, y - 1, z);
+    if (y > 1 && replaceable(below)) {
+        if (!isLiquid(below)) set(x, y - 1, z, B::Flow1);
+        return;
+    }
+    if (level >= MaxFlow) return;
+    for (const auto& d : H) {
+        const int nx = x + d[0], nz = z + d[1];
+        if (!isLoaded(nx, nz)) continue;
+        const BlockId n = get(nx, y, nz);
+        if (!replaceable(n)) continue;
+        const int nl = liquidLevel(n);
+        if (nl < 0 || nl > level + 1) set(nx, y, nz, flowBlock(level + 1));
+    }
+}
+
+void World::tickFluids(int maxUpdates) {
+    std::vector<std::array<int, 3>> work;
+    work.swap(fluidQueue_);
+    for (const auto& p : work) fluidQueued_.erase(packPos(p[0], p[1], p[2]));
+    int done = 0;
+    for (std::size_t i = 0; i < work.size(); ++i) {
+        if (done >= maxUpdates) { // leave the rest for next time
+            for (std::size_t j = i; j < work.size(); ++j)
+                if (fluidQueued_.insert(packPos(work[j][0], work[j][1], work[j][2])).second) fluidQueue_.push_back(work[j]);
+            break;
+        }
+        if (!isLoaded(work[i][0], work[i][2])) continue;
+        updateFluid(work[i][0], work[i][1], work[i][2]);
+        ++done;
+    }
+}
+
+bool World::blockNear(const Vec3& c, int r, BlockId b) const {
+    const int cx = static_cast<int>(std::floor(c.x)), cy = static_cast<int>(std::floor(c.y)), cz = static_cast<int>(std::floor(c.z));
+    for (int y = cy - r; y <= cy + r; ++y)
+        for (int z = cz - r; z <= cz + r; ++z)
+            for (int x = cx - r; x <= cx + r; ++x)
+                if (get(x, y, z) == b) return true;
+    return false;
 }
 
 void World::markDirtyAround(int x, int, int z) {
@@ -571,7 +684,7 @@ RayHit World::raycast(const Vec3& origin, const Vec3& dirIn, float maxDistance) 
     float t = 0;
     while (t <= maxDistance) {
         const BlockId b = get(x, y, z);
-        if (b != B::Air && b != B::Water) {
+        if (b != B::Air && !isLiquid(b)) {
             hit.hit = true;
             hit.x = x; hit.y = y; hit.z = z;
             hit.nx = nx; hit.ny = ny; hit.nz = nz;
@@ -596,7 +709,7 @@ RayHit World::raycast(const Vec3& origin, const Vec3& dirIn, float maxDistance) 
 
 namespace {
 const char kMagic[4] = {'E', 'L', 'F', 'S'};
-constexpr std::uint32_t kVersion = 1;
+constexpr std::uint32_t kVersion = 2; // 2 adds a block of game data (inventory, stats) at the end
 }
 
 bool World::save(const std::string& path, const SaveHeader& h) const {
@@ -619,6 +732,9 @@ bool World::save(const std::string& path, const SaveHeader& h) const {
             std::fwrite(&e.second, 1, 1, f);
         }
     }
+    const std::uint32_t extra = static_cast<std::uint32_t>(h.game.size());
+    std::fwrite(&extra, sizeof extra, 1, f);
+    if (extra) std::fwrite(h.game.data(), 1, extra, f);
     const bool ok = std::ferror(f) == 0;
     std::fclose(f);
     return ok;
@@ -633,7 +749,7 @@ World::SaveHeader World::load(const std::string& path) {
     float hdr[6];
     std::uint64_t n = 0;
     if (std::fread(magic, 1, 4, f) != 4 || std::memcmp(magic, kMagic, 4) != 0 || std::fread(&version, sizeof version, 1, f) != 1 ||
-        version != kVersion || std::fread(&seed, sizeof seed, 1, f) != 1 || std::fread(hdr, sizeof(float), 6, f) != 6 ||
+        version < 1 || version > kVersion || std::fread(&seed, sizeof seed, 1, f) != 1 || std::fread(hdr, sizeof(float), 6, f) != 6 ||
         std::fread(&n, sizeof n, 1, f) != 1) {
         std::fclose(f);
         return h;
@@ -652,8 +768,14 @@ World::SaveHeader World::load(const std::string& path) {
         if (y <= 0 || y >= CY || b >= B::Count) continue;
         const int lx = floorMod(x, CX), lz = floorMod(z, CZ);
         edits_[key(floorDiv(x, CX), floorDiv(z, CZ))][(y * CZ + lz) * CX + lx] = b;
-        if (b == B::Lantern) lanterns_.insert(packPos(x, y, z));
+        if (isLightBlock(b)) lanterns_.insert(packPos(x, y, z));
     }
+    std::uint32_t extra = 0;
+    if (version >= 2 && std::fread(&extra, sizeof extra, 1, f) == 1 && extra < (64u << 20)) {
+        h.game.resize(extra);
+        if (std::fread(h.game.data(), 1, extra, f) != extra) h.game.clear();
+    }
+    h.version = version;
     std::fclose(f);
     h.playerPos = {hdr[0], hdr[1], hdr[2]};
     h.yaw = hdr[3];

@@ -1,5 +1,6 @@
 // The voxel world: chunk streaming, terrain generation, meshing, block edits, picking and saving.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -52,6 +53,12 @@ public:
     int terrainHeight(int x, int z) const;
     Biome biomeAt(int x, int z) const;
 
+    // Flowing water: blocks next to a change are queued; this updates up to `maxUpdates` of them.
+    void tickFluids(int maxUpdates);
+    bool fluidsPending() const { return !fluidQueue_.empty(); }
+    // Is there a block of type `b` within `r` blocks (a cube) of `c`?
+    bool blockNear(const ke::Vec3& c, int r, BlockId b) const;
+
     // Lantern blocks placed by the player within `radius` of `center`, nearest first.
     std::vector<ke::Vec3> lanternsNear(const ke::Vec3& center, float radius, std::size_t max) const;
 
@@ -64,6 +71,8 @@ public:
     struct SaveHeader {
         ke::Vec3 playerPos;
         float yaw = 0, pitch = 0, timeOfDay = 0.3f;
+        std::vector<std::uint8_t> game; // the game's own data (inventory, stats, mode)
+        std::uint32_t version = 0;
         bool valid = false;
     };
     bool save(const std::string& path, const SaveHeader& header) const;
@@ -94,6 +103,8 @@ private:
     void buildMesh(Chunk& c);
     void destroyChunk(Chunk& c);
     void markDirtyAround(int x, int y, int z);
+    void wakeFluids(int x, int y, int z);
+    void updateFluid(int x, int y, int z);
 
     ke::Registry& reg_;
     std::shared_ptr<ke::Texture> atlas_;
@@ -102,6 +113,8 @@ private:
     std::unordered_map<std::int64_t, std::unique_ptr<Chunk>> chunks_;
     std::unordered_map<std::int64_t, std::unordered_map<int, BlockId>> edits_; // chunk key -> block index -> id
     std::unordered_set<std::int64_t> lanterns_; // packed world positions
+    std::vector<std::array<int, 3>> fluidQueue_;
+    std::unordered_set<std::int64_t> fluidQueued_;
     std::vector<std::pair<int, int>> ring_;     // chunk offsets sorted by distance
     int ringRadius_ = -1;
 };

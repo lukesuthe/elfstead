@@ -100,6 +100,14 @@ float Window::aspect() const {
     int w = width(), h = height();
     return h > 0 ? static_cast<float>(w) / static_cast<float>(h) : 1.0f;
 }
+Vec2 Window::cursorPos() const {
+    double x = 0, y = 0;
+    glfwGetCursorPos(window_, &x, &y);
+    int ww = 0, wh = 0;
+    glfwGetWindowSize(window_, &ww, &wh);
+    const float sx = ww > 0 ? static_cast<float>(width()) / ww : 1.0f, sy = wh > 0 ? static_cast<float>(height()) / wh : 1.0f;
+    return {static_cast<float>(x) * sx, static_cast<float>(y) * sy};
+}
 double Window::time() const { return glfwGetTime(); }
 void Window::setTitle(const std::string& title) { glfwSetWindowTitle(window_, title.c_str()); }
 

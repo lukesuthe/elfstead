@@ -250,6 +250,172 @@ RGBA bedrock(int x, int y) {
     return base;
 }
 
+// --- Stations and doors ------------------------------------------------------------------------
+RGBA tinkerTop(int x, int y) {
+    RGBA c = boards(x, y);
+    if (x == 0 || y == 0 || x == 15 || y == 15) return rgb(0x6a4428);
+    if (x >= 3 && x <= 6 && y >= 3 && y <= 5) return rgb(0x8d8aa0);   // a slate offcut
+    if ((x == 10 || x == 11) && y >= 8 && y <= 13) return rgb(0x4b3424); // a chisel
+    if ((x == 10 || x == 11) && y == 7) return rgb(0xc9c5d6);
+    return c;
+}
+RGBA tinkerSide(int x, int y) {
+    if (y <= 2) return y == 2 ? rgb(0x6a4428) : boards(x, y + 4);
+    const bool leg = x <= 2 || x >= 13;
+    if (leg) return shade(rgb(0x7a5030), 0.9f + px(T::TinkerSide, x, y) * 0.15f);
+    if (y >= 4 && y <= 8) { // drawer
+        if (y == 4 || y == 8 || x == 3 || x == 12) return rgb(0x5c3b24);
+        if ((x == 7 || x == 8) && y == 6) return rgb(0xe0b04a);
+        return boards(x, y);
+    }
+    return shade(rgb(0x3a2617), y >= 12 ? 0.7f : 1.0f);
+}
+RGBA hearthFront(int x, int y) {
+    const bool opening = x >= 3 && x <= 12 && y >= 5 && y <= 15;
+    const bool arch = opening && !(y == 5 && (x == 3 || x == 12));
+    if (!arch) return rubble(x, y);
+    // Flames rising from embers.
+    const float fx = (x - 7.5f) / 5.0f, fy = (15.0f - y) / 10.0f;
+    const float flame = 1.0f - std::fabs(fx) * 1.4f - fy * 0.9f + px(T::HearthFront, x, y) * 0.35f;
+    if (y >= 14) return px(T::HearthFront, x, y, 2) < 0.5f ? rgb(0xff7a1a) : rgb(0x8a2a10);
+    if (flame > 0.55f) return rgb(0xffe08a);
+    if (flame > 0.3f) return rgb(0xffa030);
+    if (flame > 0.1f) return rgb(0xd8501a);
+    return rgb(0x1a1210);
+}
+RGBA hearthTop(int x, int y) {
+    if (x >= 4 && x <= 11 && y >= 4 && y <= 11) {
+        if (x % 3 == 0 || y % 3 == 0) return rgb(0x2b2622); // grate
+        return px(T::HearthTop, x, y) < 0.5f ? rgb(0xff8a2a) : rgb(0xc84a16);
+    }
+    return rubble(x, y);
+}
+RGBA doorPlanks(int x, int y, int tile) {
+    if (x == 0 || x == 15) return rgb(0x5a3a22);
+    RGBA base = mix(rgb(0xa06a3c), rgb(0xb47a46), px(tile, x / 4, 0));
+    if (x % 4 == 0) base = rgb(0x7a5030);
+    return shade(base, 0.94f + px(tile, x, y) * 0.08f);
+}
+RGBA doorLo(int x, int y) {
+    if (y == 15 || y == 7) return rgb(0x5a3a22); // rail
+    if (x >= 11 && x <= 12 && y >= 1 && y <= 2) return rgb(0xe0b04a); // latch
+    return doorPlanks(x, y, T::DoorLo);
+}
+RGBA doorHi(int x, int y) {
+    if (y == 0 || y == 9) return rgb(0x5a3a22);
+    if (x >= 4 && x <= 11 && y >= 2 && y <= 7) { // small leaded window
+        if (x == 4 || x == 11 || y == 2 || y == 7 || x == 8 || y == 5) return rgb(0x3b2a1e);
+        return (x + y) % 5 == 0 ? rgb(0xe8f6ff) : rgb(0xa8d8ee);
+    }
+    return doorPlanks(x, y, T::DoorHi);
+}
+
+// --- Item icons (transparent background) -------------------------------------------------------
+float segDist(float x, float y, float ax, float ay, float bx, float by) {
+    const float vx = bx - ax, vy = by - ay, wx = x - ax, wy = y - ay;
+    const float t = std::clamp((wx * vx + wy * vy) / (vx * vx + vy * vy), 0.0f, 1.0f);
+    const float dx = wx - vx * t, dy = wy - vy * t;
+    return std::sqrt(dx * dx + dy * dy);
+}
+RGBA handle(int x, int y) {
+    const float d = segDist(x + 0.5f, y + 0.5f, 2.5f, 13.5f, 10.5f, 5.5f);
+    if (d < 1.1f) return (x + y) % 4 == 0 ? rgb(0x6b4a33) : rgb(0x8a6040);
+    return clear();
+}
+RGBA pickHead(int x, int y, RGBA head) {
+    const float fx = x + 0.5f, fy = y + 0.5f;
+    // A curved head across the top of the handle.
+    const float bend = (fx - 10.5f) * (fx - 10.5f) * 0.06f;
+    if (segDist(fx, fy + bend, 5.5f, 2.0f, 14.5f, 11.0f) < 1.25f && (fx - 10.5f) * (fx - 10.5f) + (fy - 5.5f) * (fy - 5.5f) < 6.6f * 6.6f)
+        return shade(head, 0.85f + 0.3f * ((fy < fx - 4) ? 1.0f : 0.5f));
+    return handle(x, y);
+}
+RGBA axeHead(int x, int y, RGBA head) {
+    const float fx = x + 0.5f, fy = y + 0.5f;
+    const float dx = fx - 10.0f, dy = fy - 4.5f;
+    if (dx * dx + dy * dy < 16.0f && fx + fy > 13.5f && fx - fy > 3.0f) return shade(head, fx > 12.0f ? 1.15f : 0.9f);
+    return handle(x, y);
+}
+RGBA twigPick(int x, int y) { return pickHead(x, y, rgb(0xb08a5a)); }
+RGBA slatePick(int x, int y) { return pickHead(x, y, rgb(0x9a97ae)); }
+RGBA amberPick(int x, int y) { return pickHead(x, y, rgb(0xf2a93a)); }
+RGBA twigAxe(int x, int y) { return axeHead(x, y, rgb(0xb08a5a)); }
+RGBA slateAxe(int x, int y) { return axeHead(x, y, rgb(0x9a97ae)); }
+RGBA amberAxe(int x, int y) { return axeHead(x, y, rgb(0xf2a93a)); }
+RGBA twig(int x, int y) {
+    const float fx = x + 0.5f, fy = y + 0.5f;
+    if (segDist(fx, fy, 3, 13, 12, 3) < 0.9f || segDist(fx, fy, 7.5f, 8, 11, 9) < 0.7f) return rgb(0x7a5638);
+    if (segDist(fx, fy, 11.5f, 9.2f, 13.5f, 10.5f) < 1.1f) return rgb(0x5fae55); // a leaf
+    return clear();
+}
+RGBA amber(int x, int y) {
+    const float dx = (x - 7.5f) / 5.5f, dy = (y - 8.0f) / 6.5f;
+    const float d = std::fabs(dx) + std::fabs(dy) * 0.8f + dx * dx * 0.3f;
+    if (d > 1.0f) return clear();
+    if (x - y > -2 && x - y < 1 && d < 0.7f) return rgb(0xfff0b0);
+    return mix(rgb(0xffc24a), rgb(0xc86a14), d);
+}
+RGBA meat(int x, int y, RGBA flesh, RGBA rim) {
+    const float fx = x + 0.5f, fy = y + 0.5f;
+    if (segDist(fx, fy, 3, 13, 6.5f, 9.5f) < 1.0f || (fx - 2.5f) * (fx - 2.5f) + (fy - 13.5f) * (fy - 13.5f) < 2.2f) return rgb(0xf2ead8);
+    const float dx = (fx - 9.5f) / 5.0f, dy = (fy - 6.5f) / 4.2f;
+    const float d = dx * dx + dy * dy;
+    if (d < 0.6f) return shade(flesh, 0.95f + px(T::Wildmeat, x, y) * 0.12f);
+    if (d < 1.0f) return rim;
+    return clear();
+}
+RGBA wildmeat(int x, int y) { return meat(x, y, rgb(0xe06a6a), rgb(0xf3c0b0)); }
+RGBA roastmeat(int x, int y) { return meat(x, y, rgb(0x9a5428), rgb(0x6e3818)); }
+RGBA gleamberry(int x, int y) {
+    const float c[3][2] = {{6.0f, 10.0f}, {10.5f, 10.5f}, {8.3f, 6.5f}};
+    for (const auto& b : c) {
+        const float dx = x + 0.5f - b[0], dy = y + 0.5f - b[1];
+        const float d = dx * dx + dy * dy;
+        if (d < 1.2f && dx < 0 && dy < 0) return rgb(0xe6fffb);
+        if (d < 5.2f) return mix(rgb(0x5ff0e0), rgb(0x2a8fb8), d / 5.2f);
+    }
+    if (segDist(x + 0.5f, y + 0.5f, 8.5f, 4.5f, 11.5f, 2.0f) < 1.0f) return rgb(0x4f9a52);
+    return clear();
+}
+RGBA fleece(int x, int y) {
+    const float c[5][2] = {{5, 9}, {9, 7}, {11.5f, 10}, {7.5f, 11.5f}, {4, 6.5f}};
+    float best = 9;
+    for (const auto& b : c) best = std::min(best, ((x + 0.5f - b[0]) * (x + 0.5f - b[0]) + (y + 0.5f - b[1]) * (y + 0.5f - b[1])) / 9.0f);
+    if (best > 1.0f) return clear();
+    return shade(rgb(0xf4ecd8), 1.0f - best * 0.2f - px(T::Fleece, x, y) * 0.06f);
+}
+RGBA feather(int x, int y) {
+    const float fx = x + 0.5f, fy = y + 0.5f;
+    if (segDist(fx, fy, 3, 14, 12.5f, 2.5f) < 0.6f) return rgb(0xf2f0e8);
+    const float d = segDist(fx, fy, 5.5f, 10.5f, 12.5f, 2.5f);
+    if (d < 2.4f - std::fabs(fy - 6.5f) * 0.12f) return (x + y) % 3 == 0 ? rgb(0x2f9a8a) : rgb(0x45c0aa);
+    return clear();
+}
+RGBA cloak(int x, int y) {
+    if (y < 2) return clear();
+    const float half = 2.5f + (y - 2) * 0.42f;
+    if (std::fabs(x + 0.5f - 8.0f) > half || y > 14) return clear();
+    if (y <= 3 && x >= 7 && x <= 8) return rgb(0x45c0aa); // clasp
+    if (y <= 4) return rgb(0xd8ccb0);                     // collar
+    return shade(rgb(0xece2c8), 0.9f + ((x + y / 3) % 3 == 0 ? 0.0f : 0.1f));
+}
+RGBA skewer(int x, int y) {
+    const float fx = x + 0.5f, fy = y + 0.5f;
+    for (int k = 0; k < 3; ++k) {
+        const float cx = 6.0f + k * 2.8f, cy = 10.0f - k * 2.8f;
+        if ((fx - cx) * (fx - cx) + (fy - cy) * (fy - cy) < 3.4f) return k == 1 ? rgb(0x47d6c0) : rgb(0x8ff7e0);
+    }
+    if (segDist(fx, fy, 2.5f, 13.5f, 13.5f, 2.5f) < 0.6f) return rgb(0xb08a5a);
+    return clear();
+}
+RGBA doorItem(int x, int y) {
+    if (x < 4 || x > 11 || y < 1 || y > 14) return clear();
+    if (x == 4 || x == 11 || y == 1 || y == 14) return rgb(0x5a3a22);
+    if (x >= 6 && x <= 9 && y >= 3 && y <= 5) return rgb(0xa8d8ee);
+    if (x == 10 && y == 9) return rgb(0xe0b04a);
+    return x % 2 ? rgb(0xa06a3c) : rgb(0xb47a46);
+}
+
 void paint(std::vector<unsigned char>& img, int tile, Painter p) {
     const int stride = AtlasTiles * TileSize;
     const int ox = (tile % AtlasTiles) * TileSize, oy = (tile / AtlasTiles) * TileSize;
@@ -280,6 +446,12 @@ std::vector<unsigned char> buildAtlas() {
         {T::Bluebell, bluebell}, {T::Fern, fern}, {T::Crystal, crystal}, {T::Elfbrick, elfbrick},
         {T::Sunpetal, sunpetal}, {T::Water, water}, {T::Glimmer, glimmer}, {T::Bedrock, bedrock},
         {T::Glowcap, glowcap}, {T::CapSide, capSide}, {T::StalkTop, stalkTop}, {T::LanternTop, lanternTop},
+        {T::TinkerTop, tinkerTop}, {T::TinkerSide, tinkerSide}, {T::HearthFront, hearthFront}, {T::HearthTop, hearthTop},
+        {T::DoorLo, doorLo}, {T::DoorHi, doorHi}, {T::Twig, twig}, {T::Amber, amber}, {T::Wildmeat, wildmeat},
+        {T::Roastmeat, roastmeat}, {T::Gleamberry, gleamberry}, {T::Fleece, fleece}, {T::Feather, feather},
+        {T::Cloak, cloak}, {T::Skewer, skewer}, {T::TwigPick, twigPick}, {T::SlatePick, slatePick},
+        {T::AmberPick, amberPick}, {T::TwigAxe, twigAxe}, {T::SlateAxe, slateAxe}, {T::AmberAxe, amberAxe},
+        {T::DoorItem, doorItem},
     };
     for (const auto& j : jobs) paint(img, j.tile, j.p);
     return img;

@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16)
+﻿cmake_minimum_required(VERSION 3.16)
 project(Elfstead LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -16,7 +16,10 @@ add_subdirectory(${KESTREL_DIR} kestrel)
 add_executable(elfstead
   src/main.cpp
   src/World.cpp
-  src/Atlas.cpp)
+  src/Atlas.cpp
+  src/Items.cpp
+  src/Sound.cpp
+  src/Animals.cpp)
 target_link_libraries(elfstead PRIVATE kestrel)
 if(MSVC)
   target_compile_options(elfstead PRIVATE /W4 /wd4244 /wd4267)

@@ -3,3 +3,4 @@ saves/
 *.ppm
 elfstead_error.txt
 .vs/
+build-test/
