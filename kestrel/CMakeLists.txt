@@ -61,6 +61,8 @@ endif()
 # ---- The engine. ----------------------------------------------------------------
 add_library(kestrel STATIC
   engine/src/Audio.cpp
+  engine/src/Synth.cpp
+  engine/src/Music.cpp
   engine/src/Mesh.cpp
   engine/src/Renderer.cpp
   engine/src/Shader.cpp

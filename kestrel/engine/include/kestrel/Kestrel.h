@@ -1,6 +1,8 @@
 // Umbrella header: include this to get the whole engine.
 #pragma once
 #include "kestrel/Audio.h"
+#include "kestrel/Music.h"
+#include "kestrel/Synth.h"
 #include "kestrel/Camera.h"
 #include "kestrel/Components.h"
 #include "kestrel/ECS.h"
