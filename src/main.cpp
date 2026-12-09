@@ -134,10 +134,27 @@ struct ElfRig {
 // ---------------------------------------------------------------------------------------------
 // Player movement against the voxel grid.
 // ---------------------------------------------------------------------------------------------
+// What the player is asking for this frame (from the keyboard, or from a test script).
+struct Controls {
+    bool forward = false, back = false, left = false, right = false, jump = false, down = false, sprint = false;
+    static Controls fromInput(const Input& in) {
+        Controls c;
+        c.forward = in.keyDown(Key::W);
+        c.back = in.keyDown(Key::S);
+        c.left = in.keyDown(Key::A);
+        c.right = in.keyDown(Key::D);
+        c.jump = in.keyDown(Key::Space);
+        c.down = in.keyDown(Key::LeftControl);
+        c.sprint = in.keyDown(Key::LeftShift);
+        return c;
+    }
+};
+
 struct Player {
     Vec3 pos;  // feet, centre
     Vec3 vel;
     bool onGround = false, flying = false, inWater = false, headInWater = false;
+    bool hitWall = false; // bumped into something sideways during the last move
     float walkPhase = 0;
 
     bool collides(const World& w, const Vec3& p) const {
@@ -173,6 +190,7 @@ struct Player {
         }
         if (!collides(w, p)) pos = p;
         vel[axis] = 0;
+        if (axis != 1) hitWall = true;
     }
 
     bool overlapsBlock(int bx, int by, int bz) const {
@@ -180,7 +198,7 @@ struct Player {
                pos.y < by + 1 && pos.z + PlayerHalfWidth > bz && pos.z - PlayerHalfWidth < bz + 1;
     }
 
-    void update(const World& w, Input& in, float yaw, float dt) {
+    void update(const World& w, const Controls& in, float yaw, float dt) {
         const BlockId feetBlock = w.get(static_cast<int>(std::floor(pos.x)), static_cast<int>(std::floor(pos.y + 0.4f)), static_cast<int>(std::floor(pos.z)));
         const BlockId headBlock = w.get(static_cast<int>(std::floor(pos.x)), static_cast<int>(std::floor(pos.y + EyeHeight)), static_cast<int>(std::floor(pos.z)));
         inWater = feetBlock == B::Water;
@@ -188,12 +206,12 @@ struct Player {
 
         const Vec3 fwd(std::sin(yaw), 0, -std::cos(yaw)), right(std::cos(yaw), 0, std::sin(yaw));
         Vec3 wish;
-        if (in.keyDown(Key::W)) wish += fwd;
-        if (in.keyDown(Key::S)) wish -= fwd;
-        if (in.keyDown(Key::D)) wish += right;
-        if (in.keyDown(Key::A)) wish -= right;
+        if (in.forward) wish += fwd;
+        if (in.back) wish -= fwd;
+        if (in.right) wish += right;
+        if (in.left) wish -= right;
         wish = normalize(wish);
-        const bool sprint = in.keyDown(Key::LeftShift);
+        const bool sprint = in.sprint;
         float speed = flying ? (sprint ? 22.0f : 11.0f) : (sprint ? 6.4f : 4.4f);
         if (inWater && !flying) speed *= 0.55f;
 
@@ -204,19 +222,23 @@ struct Player {
 
         if (flying) {
             float vy = 0;
-            if (in.keyDown(Key::Space)) vy += speed;
-            if (in.keyDown(Key::LeftControl)) vy -= speed;
+            if (in.jump) vy += speed;
+            if (in.down) vy -= speed;
             vel.y += (vy - vel.y) * k;
         } else if (inWater) {
             vel.y -= 7.0f * dt;
             vel.y *= std::exp(-2.5f * dt);
-            if (in.keyDown(Key::Space)) vel.y = std::min(vel.y + 24.0f * dt, 3.8f);
+            if (in.jump) {
+                if (hitWall || onGround) vel.y = std::max(vel.y, 9.8f); // climb out onto the bank / jump off the bottom
+                else vel.y = std::min(vel.y + 24.0f * dt, 3.8f);
+            }
         } else {
             vel.y = std::max(vel.y - 26.0f * dt, -55.0f);
-            if (onGround && in.keyDown(Key::Space)) vel.y = 8.4f;
+            if (onGround && in.jump) vel.y = 8.4f;
         }
 
         onGround = false;
+        hitWall = false;
         const Vec3 move = vel * dt;
         const int steps = 1 + static_cast<int>(std::max({std::fabs(move.x), std::fabs(move.y), std::fabs(move.z)}) / 0.4f);
         for (int i = 0; i < steps; ++i) {
@@ -224,7 +246,7 @@ struct Player {
             moveAxis(w, 0, move.x / steps);
             moveAxis(w, 2, move.z / steps);
         }
-        if (onGround && flying && !in.keyDown(Key::Space)) flying = false; // landing ends flight
+        if (onGround && flying && !in.jump) flying = false; // landing ends flight
         walkPhase += std::sqrt(vel.x * vel.x + vel.z * vel.z) * dt * 2.3f;
     }
 };
@@ -275,7 +297,7 @@ struct Particle {
 struct Options {
     std::string screenshot;
     int frames = 90;
-    bool third = false, fresh = false;
+    bool third = false, fresh = false, swimTest = false;
     float time = -1, yaw = 1e9f, pitch = 1e9f;
     std::uint32_t seed = 0;
     bool hasPos = false;
@@ -292,6 +314,7 @@ Options parseArgs(int argc, char** argv) {
         else if (a == "--frames") o.frames = std::atoi(next());
         else if (a == "--third") o.third = true;
         else if (a == "--fresh") o.fresh = true;
+        else if (a == "--swimtest") o.swimTest = o.fresh = true;
         else if (a == "--time") o.time = static_cast<float>(std::atof(next()));
         else if (a == "--yaw") o.yaw = static_cast<float>(std::atof(next()));
         else if (a == "--pitch") o.pitch = static_cast<float>(std::atof(next()));
@@ -397,6 +420,7 @@ public:
 
     int run() {
         if (!loadWorld()) return 0;
+        if (opt_.swimTest) return swimTest();
         if (opt_.screenshot.empty()) window_.setCursorCaptured(true);
         double last = window_.time();
         double titleTimer = 0;
@@ -443,6 +467,37 @@ public:
     }
 
 private:
+    // Regression test for "can't climb out of water": build a pond whose bank is one block above the
+    // water surface, put the elf in it facing the bank, and hold forward + jump.
+    int swimTest() {
+        const int x0 = static_cast<int>(std::floor(player_.pos.x)), z0 = static_cast<int>(std::floor(player_.pos.z));
+        const int top = static_cast<int>(std::floor(player_.pos.y)) + 6; // water surface block
+        for (int x = x0 - 3; x <= x0 + 6; ++x)
+            for (int z = z0 - 3; z <= z0 + 3; ++z)
+                for (int y = top - 3; y <= top + 4; ++y) {
+                    BlockId b = B::Air;
+                    if (y == top - 3) b = B::Slate;                     // pond floor
+                    else if (x >= x0 + 3) b = y <= top + 1 ? B::Slate : B::Air; // bank: top at surface + 1
+                    else if (x == x0 - 3 || z == z0 - 3 || z == z0 + 3) b = y <= top + 1 ? B::Slate : B::Air;
+                    else if (y <= top) b = B::Water;
+                    world_->set(x, y, z, b);
+                }
+        for (int i = 0; i < 10; ++i) world_->update(player_.pos, 50.0f);
+        player_.pos = Vec3(x0 + 0.5f, static_cast<float>(top - 1), z0 + 0.5f);
+        player_.vel = Vec3();
+        const float yaw = PI * 0.5f; // facing +X, towards the bank
+        Controls c;
+        c.forward = c.jump = true;
+        bool out = false;
+        for (int f = 0; f < 60 * 6 && !out; ++f) {
+            player_.update(*world_, c, yaw, 1.0f / 60.0f);
+            out = player_.pos.y >= top + 2 - 0.01f && player_.onGround && !player_.inWater;
+        }
+        std::printf("swimtest: %s (elf at y=%.2f, bank top y=%d)\n", out ? "PASS - climbed out" : "FAIL - still in the water",
+                    player_.pos.y, top + 2);
+        return out ? 0 : 1;
+    }
+
     Vec3 findSpawn() const {
         // Walk outwards from the origin to dry land that isn't a mountain top.
         for (int r = 0; r < 4000; r += 8)
@@ -544,7 +599,7 @@ private:
             selectSlot(selected_);
         }
 
-        player_.update(*world_, in, cam_.yaw, dt);
+        player_.update(*world_, Controls::fromInput(in), cam_.yaw, dt);
 
         // Mining: hold the left button; harder blocks take longer.
         target_ = pick();
@@ -692,7 +747,7 @@ private:
             world_->set(lx, by, lz, B::Lantern);
             breakBlock(bx + static_cast<int>(std::round(r.x * -2)), by + 2, bz + static_cast<int>(std::round(r.z * -2)));
         }
-        player_.update(*world_, window_.input(), cam_.yaw, 1.0f / 60.0f);
+        player_.update(*world_, Controls(), cam_.yaw, 1.0f / 60.0f);
         target_ = pick();
     }
 
