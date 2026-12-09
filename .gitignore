@@ -1,0 +1,5 @@
+build/
+saves/
+*.ppm
+elfstead_error.txt
+.vs/
