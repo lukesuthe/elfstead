@@ -60,12 +60,19 @@ endif()
 
 # ---- The engine. ----------------------------------------------------------------
 add_library(kestrel STATIC
+  engine/src/Audio.cpp
   engine/src/Mesh.cpp
   engine/src/Renderer.cpp
   engine/src/Shader.cpp
   engine/src/Texture.cpp
   engine/src/Window.cpp)
 target_link_libraries(kestrel PUBLIC kestrel_core PRIVATE glad glfw)
+target_include_directories(kestrel PRIVATE vendor/miniaudio)
+if(UNIX)
+  target_link_libraries(kestrel PRIVATE ${CMAKE_DL_LIBS} pthread m)
+endif()
+# miniaudio is third-party: don't hold it to the engine's warning level.
+set_source_files_properties(engine/src/Audio.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/W0,-w>")
 target_compile_options(kestrel PRIVATE ${KESTREL_WARNINGS})
 if(WIN32)
   target_compile_definitions(kestrel PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
